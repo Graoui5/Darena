@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { Send, LogOut, User, MessageSquare } from "lucide-react";
+import { Send, LogOut, User, MessageSquare, ArrowRight, ArrowLeft } from "lucide-react";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -21,12 +21,37 @@ export default function ChatApp({ user }: { user?: any }) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  // 1. جلب قائمة المستخدمين المسجلين في التطبيق
+  // التعامل مع زر الرجوع الخاص بالنظام (Android/Browser Back Button)
+  useEffect(() => {
+    const handlePopState = () => {
+      if (selectedUser) {
+        setSelectedUser(null);
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [selectedUser]);
+
+  const handleSelectUser = (u: any) => {
+    setSelectedUser(u);
+    // إضافة خطوة لتدعيم زر الرجوع في الهواتف
+    window.history.pushState({ chatOpen: true }, "");
+  };
+
+  const handleBackToList = () => {
+    if (window.history.state?.chatOpen) {
+      window.history.back();
+    } else {
+      setSelectedUser(null);
+    }
+  };
+
+  // 1. جلب قائمة المستخدمين
   useEffect(() => {
     const fetchUsers = async () => {
       const { data } = await supabase.from("profiles").select("*");
       if (data) {
-        // تصفية المستخدم الحقيقي من القائمة
         const otherUsers = data.filter((u) => u.id !== user?.id);
         setUsersList(otherUsers);
       }
@@ -51,7 +76,7 @@ export default function ChatApp({ user }: { user?: any }) {
 
     fetchPrivateMessages();
 
-    // الاستماع للرسائل الخاصة الجديدة
+    // الاستماع المباشر للرسائل الجديدة
     const channel = supabase
       .channel(`private-chat-${selectedUser.id}`)
       .on(
@@ -79,7 +104,7 @@ export default function ChatApp({ user }: { user?: any }) {
     scrollToBottom();
   }, [messages]);
 
-  // إرسال رسالة خاصة
+  // إرسال رسالة
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMessage.trim() || !selectedUser) return;
@@ -98,34 +123,43 @@ export default function ChatApp({ user }: { user?: any }) {
   };
 
   return (
-    <div className="flex h-screen bg-[#0f0c1b] text-white">
-      {/* قائمة المستخدمين */}
-      <div className="w-80 border-r border-[#2d224d] flex flex-col p-4 bg-[#18132a] justify-between">
+    <div className="flex h-screen bg-[#0f0c1b] text-white overflow-hidden">
+      {/* 1. قائمة المستخدمين (تظهر ملء الشاشة على الهاتف إذا لم تكن المحادثة مفتوحة، وجانبية على الحاسوب) */}
+      <div
+        className={`w-full md:w-80 md:min-w-[320px] border-r border-[#2d224d] flex flex-col p-4 bg-[#18132a] justify-between transition-all ${
+          selectedUser ? "hidden md:flex" : "flex"
+        }`}
+      >
         <div>
-          <h1 className="text-xl font-bold text-[#a855f7] mb-4">Darena Chat</h1>
-          <div className="bg-[#0f0c1b] p-3 rounded-xl mb-4 text-sm text-gray-300 border border-[#2d224d]">
-            حسابك: <span className="font-semibold text-white">{myEmail}</span>
+          <div className="flex items-center justify-between mb-4">
+            <h1 className="text-xl font-bold text-[#a855f7]">Darena Chat</h1>
+            <span className="text-xs bg-[#2d224d] text-gray-300 px-2 py-1 rounded-md">
+              {myEmail}
+            </span>
           </div>
 
-          <p className="text-xs text-gray-400 mb-2">اختر شخصاً للمحادثة:</p>
-          <div className="space-y-1 overflow-y-auto max-h-[60vh]">
+          <p className="text-xs text-gray-400 mb-3 px-1">المحادثات المتاحة:</p>
+          <div className="space-y-1.5 overflow-y-auto max-h-[72vh]">
             {usersList.length === 0 ? (
-              <p className="text-xs text-gray-500 p-2">لا يوجد مستخدمون آخرون بعد..</p>
+              <p className="text-xs text-gray-500 p-2 text-center">لا يوجد مستخدمون آخرون بعد..</p>
             ) : (
               usersList.map((u) => (
                 <button
                   key={u.id}
-                  onClick={() => setSelectedUser(u)}
+                  onClick={() => handleSelectUser(u)}
                   className={`w-full flex items-center gap-3 p-3 rounded-xl text-sm transition ${
                     selectedUser?.id === u.id
                       ? "bg-[#a855f7] text-white font-medium"
-                      : "bg-[#0f0c1b]/50 hover:bg-[#2d224d] text-gray-300"
+                      : "bg-[#0f0c1b]/60 hover:bg-[#2d224d] text-gray-200"
                   }`}
                 >
-                  <div className="w-8 h-8 rounded-full bg-[#2d224d] flex items-center justify-center text-xs">
-                    <User size={16} />
+                  <div className="w-10 h-10 rounded-full bg-[#2d224d] flex items-center justify-center text-sm font-semibold text-[#a855f7]">
+                    {u.username ? u.username[0].toUpperCase() : <User size={18} />}
                   </div>
-                  <span>{u.username || "مستخدم"}</span>
+                  <div className="flex flex-col items-start overflow-hidden">
+                    <span className="font-medium truncate w-full text-right">{u.username || "مستخدم"}</span>
+                    <span className="text-[11px] text-gray-400">انقر لبدء المحادثة</span>
+                  </div>
                 </button>
               ))
             )}
@@ -134,28 +168,47 @@ export default function ChatApp({ user }: { user?: any }) {
 
         <button
           onClick={() => supabase.auth.signOut()}
-          className="flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 p-2.5 rounded-xl border border-red-500/30 text-sm"
+          className="flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 p-2.5 rounded-xl border border-red-500/30 text-sm mt-2 transition"
         >
           <LogOut size={16} /> تسجيل الخروج
         </button>
       </div>
 
-      {/* منطقة الشات الخاصة */}
-      <div className="flex-1 flex flex-col justify-between p-4 bg-[#0f0c1b]">
+      {/* 2. منطقة الشات (تظهر ملء الشاشة على الهاتف فقط عند فتح محادثة، وتظهر بجانب القائمة على الحاسوب) */}
+      <div
+        className={`flex-1 flex flex-col justify-between bg-[#0f0c1b] w-full transition-all ${
+          !selectedUser ? "hidden md:flex" : "flex"
+        }`}
+      >
         {selectedUser ? (
           <>
-            {/* الهيدر */}
-            <div className="border-b border-[#2d224d] pb-3 flex justify-between items-center">
-              <span className="font-semibold text-[#a855f7]">
-                محادثة خاصة مع: {selectedUser.username}
-              </span>
-              <span className="text-xs text-green-400 flex items-center gap-1">
-                <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></span> متصل
-              </span>
+            {/* الهيدر العلوي لساحة الشات */}
+            <div className="p-3 border-b border-[#2d224d] bg-[#18132a] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                {/* زر الرجوع لقائمة الرسائل */}
+                <button
+                  onClick={handleBackToList}
+                  className="p-1.5 rounded-lg bg-[#2d224d]/60 hover:bg-[#2d224d] text-gray-300 transition"
+                  title="رجوع للقائمة"
+                >
+                  <ArrowRight size={20} className="rtl:rotate-0 ltr:rotate-180" />
+                </button>
+
+                <div className="w-9 h-9 rounded-full bg-[#2d224d] flex items-center justify-center text-sm font-bold text-[#a855f7]">
+                  {selectedUser.username ? selectedUser.username[0].toUpperCase() : "U"}
+                </div>
+
+                <div className="flex flex-col">
+                  <span className="font-semibold text-sm text-white">{selectedUser.username}</span>
+                  <span className="text-[10px] text-green-400 flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse"></span> متصل
+                  </span>
+                </div>
+              </div>
             </div>
 
-            {/* الرسائل */}
-            <div className="flex-1 overflow-y-auto my-4 space-y-3 px-2">
+            {/* قائمة الرسائل */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-gray-500 text-sm">
                   لا توجد رسائل بينكما بعد.. ابدأ بالسلام!
@@ -169,9 +222,9 @@ export default function ChatApp({ user }: { user?: any }) {
                       className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
                     >
                       <div
-                        className={`max-w-md px-4 py-2.5 rounded-2xl text-sm break-words ${
+                        className={`max-w-[85%] md:max-w-md px-4 py-2.5 rounded-2xl text-sm break-words ${
                           isMe
-                            ? "bg-[#a855f7] text-white rounded-br-none shadow-lg"
+                            ? "bg-[#a855f7] text-white rounded-br-none shadow-md"
                             : "bg-[#18132a] text-gray-200 border border-[#2d224d] rounded-bl-none"
                         }`}
                       >
@@ -184,27 +237,27 @@ export default function ChatApp({ user }: { user?: any }) {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* صندوق الكتابة */}
-            <form onSubmit={handleSendMessage} className="flex gap-2 bg-[#18132a] p-2 rounded-xl border border-[#2d224d]">
+            {/* صندوق كتابة الرسالة */}
+            <form onSubmit={handleSendMessage} className="p-3 bg-[#18132a] border-t border-[#2d224d] flex gap-2">
               <input
                 type="text"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 placeholder={`ارسل رسالة لـ ${selectedUser.username}...`}
-                className="flex-1 bg-transparent px-3 text-sm focus:outline-none text-white"
+                className="flex-1 bg-[#0f0c1b] border border-[#2d224d] px-4 py-2.5 rounded-xl text-sm focus:outline-none text-white focus:border-[#a855f7]"
               />
               <button
                 type="submit"
-                className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-lg text-white transition"
+                className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-xl text-white transition flex items-center justify-center"
               >
                 <Send size={18} />
               </button>
             </form>
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-gray-500 gap-3">
-            <MessageSquare size={48} className="text-[#a855f7]/50" />
-            <p className="text-sm">اختر مستخدماً من القائمة الجانبية لبدء المحادثة الخاصة</p>
+          <div className="hidden md:flex flex-1 flex-col items-center justify-center text-gray-500 gap-3">
+            <MessageSquare size={52} className="text-[#a855f7]/40" />
+            <p className="text-sm">اختر مستخدماً من القائمة الجانبية لبدء المحادثة</p>
           </div>
         )}
       </div>
