@@ -5,8 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import ChatApp from "./components/ChatApp";
 import Auth from "./components/Auth";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 export default function Home() {
@@ -14,13 +14,11 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // التحقق من الجلسة الحالية
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
       setLoading(false);
     });
 
-    // الاستماع لتغيرات حالة تسجيل الدخول
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
       setLoading(false);
@@ -38,7 +36,7 @@ export default function Home() {
   }
 
   if (!user) {
-    return <Auth onLogin={(u) => setUser(u)} />;
+    return <Auth onLogin={(u: any) => setUser(u)} />;
   }
 
   return <ChatApp user={user} />;
