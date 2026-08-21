@@ -211,17 +211,21 @@ export default function ChatApp({ user }: { user?: any }) {
     }
   };
 
-  // رفع وإرسال الملف الصوتي
+// رفع وإرسال الملف الصوتي مع تحديد نوع المحتوى بشكل صريح
   const uploadAudio = async (audioBlob: Blob) => {
     if (!selectedUser) return;
     try {
       setIsUploading(true);
-      const fileName = `audio_${Date.now()}.webm`;
+      const fileName = `audio_${Date.now()}.mp3`;
       const filePath = `audios/${fileName}`;
 
       const { error: uploadError } = await supabase.storage
         .from("chat-attachments")
-        .upload(filePath, audioBlob);
+        .upload(filePath, audioBlob, {
+          contentType: "audio/mp3",
+          cacheControl: "3600",
+          upsert: false,
+        });
 
       if (uploadError) throw uploadError;
 
@@ -243,6 +247,9 @@ export default function ChatApp({ user }: { user?: any }) {
       console.error("خطأ في رفع التسجيل:", error);
       alert("تعذر إرسال التسجيل الصوتي.");
     } finally {
+      setIsUploading(false);
+    }
+  }; finally {
       setIsUploading(false);
     }
   };
@@ -362,13 +369,17 @@ export default function ChatApp({ user }: { user?: any }) {
                           />
                         )}
 
-                        {/* عرض التسجيلات الصوتية */}
-                        {msg.media_type === "audio" && (
-                          <audio controls className="w-full max-w-[240px] my-1">
-                            <source src={msg.media_url} type="audio/webm" />
-                            متصفحك لا يدعم المشغل الصوتي.
-                          </audio>
-                        )}
+{/* عرض التسجيلات الصوتية بشكل منسق وواضح */}
+{msg.media_type === "audio" && (
+  <div className="w-full min-w-[200px] sm:min-w-[240px] py-1">
+    <audio controls controlsList="nodownload" className="w-full h-10 rounded-lg">
+      <source src={msg.media_url} type="audio/mp3" />
+      <source src={msg.media_url} type="audio/webm" />
+      <source src={msg.media_url} type="audio/ogg" />
+      متصفحك لا يدعم تشغيل المقاطع الصوتية.
+    </audio>
+  </div>
+)}
 
                         {/* عرض النصوص العادية */}
                         {(!msg.media_type || msg.media_type === "text") && msg.content}
