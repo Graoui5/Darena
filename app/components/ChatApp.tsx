@@ -9,6 +9,7 @@ import {
   Mic,
   Square,
   User as UserIcon,
+  ArrowRight,
 } from "lucide-react";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -243,8 +244,12 @@ export default function ChatApp({ user }: { user?: any }) {
 
   return (
     <div className="flex h-screen bg-[#0f0c1b] text-white overflow-hidden">
-      {/* القائمة الجانبية */}
-      <div className="w-1/4 bg-[#140f26] border-r border-[#2d224d] flex flex-col justify-between p-4">
+      {/* القائمة الجانبية (تختفي في الهاتف إذا اختيرت محادثة) */}
+      <div
+        className={`${
+          selectedUser ? "hidden md:flex" : "flex"
+        } w-full md:w-1/4 bg-[#140f26] border-r border-[#2d224d] flex-col justify-between p-4 h-full`}
+      >
         <div>
           <div className="flex items-center justify-between mb-6">
             <h1 className="text-xl font-bold text-[#a855f7]">Darena Chat</h1>
@@ -266,11 +271,11 @@ export default function ChatApp({ user }: { user?: any }) {
                     : "bg-[#1d1636] hover:bg-[#281e4a] text-gray-300"
                 }`}
               >
-                <div className="w-9 h-[#36px] h-9 rounded-full bg-[#2d224d] flex items-center justify-center">
+                <div className="w-9 h-9 rounded-full bg-[#2d224d] flex items-center justify-center shrink-0">
                   <UserIcon size={18} />
                 </div>
-                <div className="text-right">
-                  <p className="font-medium text-sm">{u.email.split("@")[0]}</p>
+                <div className="text-right overflow-hidden">
+                  <p className="font-medium text-sm truncate">{u.email.split("@")[0]}</p>
                   <p className="text-[10px] opacity-70">انقر لبدء المحادثة</p>
                 </div>
               </button>
@@ -280,24 +285,34 @@ export default function ChatApp({ user }: { user?: any }) {
 
         <button
           onClick={handleSignOut}
-          className="flex items-center justify-center space-x-2 space-x-reverse w-full p-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition text-sm font-medium"
+          className="flex items-center justify-center space-x-2 space-x-reverse w-full p-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition text-sm font-medium mt-4"
         >
           <LogOut size={16} />
           <span>تسجيل الخروج</span>
         </button>
       </div>
 
-      {/* منطقة المحادثة */}
-      <div className="w-3/4 flex flex-col h-full bg-[#0b0814]">
+      {/* منطقة المحادثة (تأخذ الشاشة كاملة في الهاتف عند اختيار محادثة) */}
+      <div
+        className={`${
+          !selectedUser ? "hidden md:flex" : "flex"
+        } w-full md:w-3/4 flex-col h-full bg-[#0b0814]`}
+      >
         {selectedUser ? (
           <>
-            {/* الهيدر */}
+            {/* الهيدر مع زر العودة للهاتف */}
             <div className="p-4 bg-[#140f26] border-b border-[#2d224d] flex items-center space-x-3 space-x-reverse">
-              <div className="w-8 h-8 rounded-full bg-[#a855f7] flex items-center justify-center text-sm font-bold">
+              <button
+                onClick={() => setSelectedUser(null)}
+                className="md:hidden p-1.5 hover:bg-[#2d224d] rounded-lg transition text-gray-300"
+              >
+                <ArrowRight size={20} />
+              </button>
+              <div className="w-8 h-8 rounded-full bg-[#a855f7] flex items-center justify-center text-sm font-bold shrink-0">
                 {selectedUser.email[0].toUpperCase()}
               </div>
-              <div>
-                <h3 className="font-semibold text-sm">{selectedUser.email.split("@")[0]}</h3>
+              <div className="overflow-hidden">
+                <h3 className="font-semibold text-sm truncate">{selectedUser.email.split("@")[0]}</h3>
                 <span className="text-[10px] text-green-400">متصل ●</span>
               </div>
             </div>
@@ -312,7 +327,7 @@ export default function ChatApp({ user }: { user?: any }) {
                     className={`flex ${isMe ? "justify-end" : "justify-start"}`}
                   >
                     <div
-                      className={`max-w-[70%] p-3 rounded-2xl text-sm ${
+                      className={`max-w-[85%] sm:max-w-[70%] p-3 rounded-2xl text-sm ${
                         isMe
                           ? "bg-[#a855f7] text-white rounded-br-none"
                           : "bg-[#1d1636] text-gray-200 rounded-bl-none"
@@ -330,7 +345,7 @@ export default function ChatApp({ user }: { user?: any }) {
 
                       {/* عرض التسجيلات الصوتية */}
                       {msg.media_type === "audio" && (
-                        <div className="w-full min-w-[200px] sm:min-w-[240px] py-1">
+                        <div className="w-full min-w-[180px] sm:min-w-[240px] py-1">
                           <audio controls controlsList="nodownload" className="w-full h-10 rounded-lg">
                             <source src={msg.media_url} type="audio/mp3" />
                             <source src={msg.media_url} type="audio/webm" />
@@ -384,13 +399,13 @@ export default function ChatApp({ user }: { user?: any }) {
                 type="text"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
-                placeholder={`ارسل رسالة لـ ${selectedUser.email.split("@")[0]}...`}
-                className="flex-1 bg-[#0b0814] text-white text-sm px-4 py-2.5 rounded-xl outline-none border border-[#2d224d] focus:border-[#a855f7] transition"
+                placeholder={`ارسل رسالة...`}
+                className="flex-1 bg-[#0b0814] text-white text-sm px-3 sm:px-4 py-2.5 rounded-xl outline-none border border-[#2d224d] focus:border-[#a855f7] transition min-w-0"
               />
 
               <button
                 type="submit"
-                className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-xl text-white transition flex items-center justify-center cursor-pointer"
+                className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-xl text-white transition flex items-center justify-center cursor-pointer shrink-0"
                 disabled={isUploading}
               >
                 <Send size={18} />
