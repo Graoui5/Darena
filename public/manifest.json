@@ -1,0 +1,20 @@
+{
+  "name": "Darena Chat",
+  "short_name": "Darena",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0c1b",
+  "theme_color": "#a855f7",
+  "icons": [
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
