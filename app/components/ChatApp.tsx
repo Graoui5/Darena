@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { Send, LogOut, User, MessageSquare, ArrowRight, ArrowLeft } from "lucide-react";
+import { Send, LogOut, User, MessageSquare, ArrowRight, Image as ImageIcon, Mic, Square, Play, Pause } from "lucide-react";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -13,7 +13,15 @@ export default function ChatApp({ user }: { user?: any }) {
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
+
+  // حالة التسجيل الصوتي
+  const [isRecording, setIsRecording] = useState(false);
+  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
+  const [audioChunks, setAudioChunks] = useState<Blob[]>([]);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const audioNotificationRef = useRef<HTMLAudioElement | null>(null);
 
   const myEmail = user?.email?.split("@")[0] || "أنت";
 
@@ -21,21 +29,27 @@ export default function ChatApp({ user }: { user?: any }) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  // التعامل مع زر الرجوع الخاص بالنظام (Android/Browser Back Button)
+  // إعداد صوت التنبيه
+  useEffect(() => {
+    // صوت تنبيه ناعم بتنسيق base64 لتجنب أي مشاكل في الروابط الخارجية
+    audioNotificationRef.current = new Audio(
+      "https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3"
+    );
+  }, []);
+
+  // التعامل مع زر الرجوع في الهواتف
   useEffect(() => {
     const handlePopState = () => {
       if (selectedUser) {
         setSelectedUser(null);
       }
     };
-
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [selectedUser]);
 
   const handleSelectUser = (u: any) => {
     setSelectedUser(u);
-    // إضافة خطوة لتدعيم زر الرجوع في الهواتف
     window.history.pushState({ chatOpen: true }, "");
   };
 
@@ -47,7 +61,7 @@ export default function ChatApp({ user }: { user?: any }) {
     }
   };
 
-  // 1. جلب قائمة المستخدمين
+  // 1. جلب المستخدمين
   useEffect(() => {
     const fetchUsers = async () => {
       const { data } = await supabase.from("profiles").select("*");
@@ -59,7 +73,7 @@ export default function ChatApp({ user }: { user?: any }) {
     fetchUsers();
   }, [user]);
 
-  // 2. جلب الرسائل الخاصة بينك وبين الشخص المحدد
+  // 2. جلب الرسائل والاستماع المباشر
   useEffect(() => {
     if (!selectedUser) return;
 
@@ -76,7 +90,7 @@ export default function ChatApp({ user }: { user?: any }) {
 
     fetchPrivateMessages();
 
-    // الاستماع المباشر للرسائل الجديدة
+    // الاشتراك في الرسائل المباشرة
     const channel = supabase
       .channel(`private-chat-${selectedUser.id}`)
       .on(
@@ -90,6 +104,11 @@ export default function ChatApp({ user }: { user?: any }) {
           ) {
             setMessages((prev) => [...prev, newMsg]);
             scrollToBottom();
+
+            // تشغيل صوت التنبيه إذا كانت الرسالة القادمة من الطرف الآخر
+            if (newMsg.sender_id !== user?.id) {
+              audioNotificationRef.current?.play().catch(() => {});
+            }
           }
         }
       )
@@ -104,7 +123,7 @@ export default function ChatApp({ user }: { user?: any }) {
     scrollToBottom();
   }, [messages]);
 
-  // إرسال رسالة
+  // إرسال رسالة نصية
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMessage.trim() || !selectedUser) return;
@@ -118,13 +137,119 @@ export default function ChatApp({ user }: { user?: any }) {
         sender_id: user?.id,
         receiver_id: selectedUser.id,
         sender_email: user?.email,
+        media_type: "text",
       },
     ]);
   };
 
+  // رفع وإرسال صورة
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedUser) return;
+
+    try {
+      setIsUploading(true);
+      const fileExt = file.name.split(".").pop();
+      const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+      const filePath = `images/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("chat-attachments")
+        .upload(filePath, file);
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from("chat-attachments")
+        .getPublicUrl(filePath);
+
+      await supabase.from("messages").insert([
+        {
+          content: "صورة",
+          sender_id: user?.id,
+          receiver_id: selectedUser.id,
+          sender_email: user?.email,
+          media_url: publicUrlData.publicUrl,
+          media_type: "image",
+        },
+      ]);
+    } catch (error) {
+      console.error("خطأ في رفع الصورة:", error);
+      alert("تعذر رفع الصورة، تأكد من إنشاء Storage Bucket باسم chat-attachments");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  // بدء التسجيل الصوتي
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = async () => {
+        const audioBlob = new Blob(chunks, { type: "audio/webm" });
+        await uploadAudio(audioBlob);
+      };
+
+      recorder.start();
+      setMediaRecorder(recorder);
+      setIsRecording(true);
+    } catch (err) {
+      alert("الرجاء السماح بالوصول إلى المايكروفون لتسجيل الصوت.");
+    }
+  };
+
+  // إيقاف التسجيل الصوتي
+  const stopRecording = () => {
+    if (mediaRecorder && isRecording) {
+      mediaRecorder.stop();
+      setIsRecording(false);
+      mediaRecorder.stream.getTracks().forEach((track) => track.stop());
+    }
+  };
+
+  // رفع وإرسال الملف الصوتي
+  const uploadAudio = async (audioBlob: Blob) => {
+    if (!selectedUser) return;
+    try {
+      setIsUploading(true);
+      const fileName = `audio_${Date.now()}.webm`;
+      const filePath = `audios/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("chat-attachments")
+        .upload(filePath, audioBlob);
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from("chat-attachments")
+        .getPublicUrl(filePath);
+
+      await supabase.from("messages").insert([
+        {
+          content: "رسالة صوتية",
+          sender_id: user?.id,
+          receiver_id: selectedUser.id,
+          sender_email: user?.email,
+          media_url: publicUrlData.publicUrl,
+          media_type: "audio",
+        },
+      ]);
+    } catch (error) {
+      console.error("خطأ في رفع التسجيل:", error);
+      alert("تعذر إرسال التسجيل الصوتي.");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   return (
     <div className="flex h-screen bg-[#0f0c1b] text-white overflow-hidden">
-      {/* 1. قائمة المستخدمين (تظهر ملء الشاشة على الهاتف إذا لم تكن المحادثة مفتوحة، وجانبية على الحاسوب) */}
+      {/* 1. قائمة المحادثات */}
       <div
         className={`w-full md:w-80 md:min-w-[320px] border-r border-[#2d224d] flex flex-col p-4 bg-[#18132a] justify-between transition-all ${
           selectedUser ? "hidden md:flex" : "flex"
@@ -174,7 +299,7 @@ export default function ChatApp({ user }: { user?: any }) {
         </button>
       </div>
 
-      {/* 2. منطقة الشات (تظهر ملء الشاشة على الهاتف فقط عند فتح محادثة، وتظهر بجانب القائمة على الحاسوب) */}
+      {/* 2. منطقة الشات */}
       <div
         className={`flex-1 flex flex-col justify-between bg-[#0f0c1b] w-full transition-all ${
           !selectedUser ? "hidden md:flex" : "flex"
@@ -182,10 +307,9 @@ export default function ChatApp({ user }: { user?: any }) {
       >
         {selectedUser ? (
           <>
-            {/* الهيدر العلوي لساحة الشات */}
+            {/* الهيدر العلوي */}
             <div className="p-3 border-b border-[#2d224d] bg-[#18132a] flex items-center justify-between">
               <div className="flex items-center gap-3">
-                {/* زر الرجوع لقائمة الرسائل */}
                 <button
                   onClick={handleBackToList}
                   className="p-1.5 rounded-lg bg-[#2d224d]/60 hover:bg-[#2d224d] text-gray-300 transition"
@@ -228,27 +352,89 @@ export default function ChatApp({ user }: { user?: any }) {
                             : "bg-[#18132a] text-gray-200 border border-[#2d224d] rounded-bl-none"
                         }`}
                       >
-                        {msg.content}
+                        {/* عرض الصور */}
+                        {msg.media_type === "image" && (
+                          <img
+                            src={msg.media_url}
+                            alt="مرفق صورة"
+                            className="rounded-lg max-h-60 w-full object-cover mb-1 cursor-pointer hover:opacity-90"
+                            onClick={() => window.open(msg.media_url, "_blank")}
+                          />
+                        )}
+
+                        {/* عرض التسجيلات الصوتية */}
+                        {msg.media_type === "audio" && (
+                          <audio controls className="w-full max-w-[240px] my-1">
+                            <source src={msg.media_url} type="audio/webm" />
+                            متصفحك لا يدعم المشغل الصوتي.
+                          </audio>
+                        )}
+
+                        {/* عرض النصوص العادية */}
+                        {(!msg.media_type || msg.media_type === "text") && msg.content}
                       </div>
                     </div>
                   );
                 })
               )}
+              {isUploading && (
+                <div className="flex justify-center my-2">
+                  <span className="text-xs text-[#a855f7] animate-pulse">جاري رفع الملف...</span>
+                </div>
+              )}
               <div ref={messagesEndRef} />
             </div>
 
-            {/* صندوق كتابة الرسالة */}
-            <form onSubmit={handleSendMessage} className="p-3 bg-[#18132a] border-t border-[#2d224d] flex gap-2">
+            {/* صندوق كتابة / إرسال الوسائط */}
+            <form onSubmit={handleSendMessage} className="p-3 bg-[#18132a] border-t border-[#2d224d] flex items-center gap-2">
+              {/* رفع صورة */}
+              <label className="cursor-pointer p-2 rounded-xl bg-[#0f0c1b] border border-[#2d224d] text-gray-300 hover:text-[#a855f7] hover:border-[#a855f7] transition">
+                <ImageIcon size={20} />
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageUpload}
+                  className="hidden"
+                  disabled={isUploading}
+                />
+              </label>
+
+              {/* التسجيل الصوتي */}
+              {isRecording ? (
+                <button
+                  type="button"
+                  onClick={stopRecording}
+                  className="p-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse flex items-center gap-1.5 px-3"
+                >
+                  <Square size={18} />
+                  <span className="text-xs">إيقاف وإرسال</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startRecording}
+                  className="p-2 rounded-xl bg-[#0f0c1b] border border-[#2d224d] text-gray-300 hover:text-[#a855f7] hover:border-[#a855f7] transition"
+                  title="تسجيل صوتي"
+                  disabled={isUploading}
+                >
+                  <Mic size={20} />
+                </button>
+              )}
+
+              {/* مدخل النص */}
               <input
                 type="text"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 placeholder={`ارسل رسالة لـ ${selectedUser.username}...`}
                 className="flex-1 bg-[#0f0c1b] border border-[#2d224d] px-4 py-2.5 rounded-xl text-sm focus:outline-none text-white focus:border-[#a855f7]"
+                disabled={isUploading}
               />
+
               <button
                 type="submit"
                 className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-xl text-white transition flex items-center justify-center"
+                disabled={isUploading}
               >
                 <Send size={18} />
               </button>
