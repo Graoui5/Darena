@@ -36,7 +36,7 @@ export default function Home() {
   }
 
   if (!user) {
-    return <Auth onLogin={(u: any) => setUser(u)} />;
+    return <Auth onLogin={(u) => setUser(u)} />;
   }
 
   return <ChatApp user={user} />;
