@@ -6,7 +6,6 @@ import { User } from "@supabase/supabase-js";
 
 interface UserProfile {
   id: string;
-  email?: string;
   username?: string;
   avatar_url?: string;
 }
@@ -35,19 +34,23 @@ export default function ChatApp({ user }: { user: User }) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // جلب جميع المستخدمين الافتراضيين
+  // جلب جميع المستخدمين الافتراضيين (بدون طلب عمود email)
   const fetchUsers = async () => {
-    const { data: profilesData } = await supabase
+    const { data: profilesData, error } = await supabase
       .from("profiles")
-      .select("id, email, username, avatar_url");
+      .select("id, username, avatar_url");
+
+    if (error) {
+      console.error("خطأ في جلب البيانات:", error);
+      return;
+    }
 
     if (profilesData) {
       const filtered = profilesData
         .filter((p: UserProfile) => p.id !== user?.id)
         .map((p: UserProfile) => ({
           id: p.id,
-          email: p.email || "User",
-          username: p.username || p.email?.split("@")[0] || "User",
+          username: p.username || "مستخدم",
           avatar_url: p.avatar_url,
         }));
       setUsersList(filtered);
@@ -72,7 +75,7 @@ export default function ChatApp({ user }: { user: User }) {
 
     const { data, error } = await supabase
       .from("profiles")
-      .select("id, email, username, avatar_url")
+      .select("id, username, avatar_url")
       .ilike("username", `%${query}%`)
       .limit(10);
 
@@ -80,6 +83,7 @@ export default function ChatApp({ user }: { user: User }) {
       const filtered = data.filter((u: UserProfile) => u.id !== user?.id);
       setSearchResults(filtered);
     } else {
+      console.error("خطأ في البحث:", error);
       setSearchResults([]);
     }
 
@@ -330,7 +334,7 @@ export default function ChatApp({ user }: { user: User }) {
           ) : (
             displayedUsers.map((u) => {
               const isSelected = selectedUser?.id === u.id;
-              const displayName = u.username || u.email;
+              const displayName = u.username || "مستخدم";
               return (
                 <div
                   key={u.id}
@@ -407,11 +411,11 @@ export default function ChatApp({ user }: { user: User }) {
                   </svg>
                 </button>
                 <div className="w-10 h-10 rounded-full bg-[#6B8E62] text-white flex items-center justify-center font-bold text-sm shadow">
-                  {(selectedUser.username || selectedUser.email)?.[0]?.toUpperCase()}
+                  {(selectedUser.username || "U")?.[0]?.toUpperCase()}
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-[#2C3E2E]">
-                    {selectedUser.username || selectedUser.email}
+                    {selectedUser.username || "مستخدم"}
                   </h3>
                   <span className="text-xs text-[#6B8E62]">متصل</span>
                 </div>
