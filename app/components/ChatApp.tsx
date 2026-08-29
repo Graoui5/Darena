@@ -6,7 +6,9 @@ import { User } from "@supabase/supabase-js";
 
 interface UserProfile {
   id: string;
-  email: string;
+  email?: string;
+  username?: string;
+  avatar_url?: string;
 }
 
 interface Message {
@@ -23,6 +25,8 @@ interface Message {
 export default function ChatApp({ user }: { user: User }) {
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -31,10 +35,11 @@ export default function ChatApp({ user }: { user: User }) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // جلب جميع المستخدمين الافتراضيين
   const fetchUsers = async () => {
     const { data: profilesData } = await supabase
       .from("profiles")
-      .select("id, email");
+      .select("id, email, username, avatar_url");
 
     if (profilesData) {
       const filtered = profilesData
@@ -42,6 +47,8 @@ export default function ChatApp({ user }: { user: User }) {
         .map((p: UserProfile) => ({
           id: p.id,
           email: p.email || "User",
+          username: p.username || p.email?.split("@")[0] || "User",
+          avatar_url: p.avatar_url,
         }));
       setUsersList(filtered);
     }
@@ -50,6 +57,34 @@ export default function ChatApp({ user }: { user: User }) {
   useEffect(() => {
     fetchUsers();
   }, [user]);
+
+  // دالة البحث المباشر عن طريق الـ username
+  const handleSearchUsers = async (query: string) => {
+    setSearchQuery(query);
+
+    if (!query.trim()) {
+      setSearchResults([]);
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id, email, username, avatar_url")
+      .ilike("username", `%${query}%`)
+      .limit(10);
+
+    if (!error && data) {
+      const filtered = data.filter((u: UserProfile) => u.id !== user?.id);
+      setSearchResults(filtered);
+    } else {
+      setSearchResults([]);
+    }
+
+    setIsSearching(false);
+  };
 
   const fetchMessages = async () => {
     if (!selectedUser || !user) return;
@@ -163,12 +198,12 @@ export default function ChatApp({ user }: { user: User }) {
     await supabase.auth.signOut();
   };
 
-  const filteredUsers = usersList.filter((u) =>
-    u.email.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  // أخذ نتائج البحث المباشر إذا وُجد نص بحث، أو العرض من القائمة العادية
+  const displayedUsers = searchQuery.trim() !== "" ? searchResults : usersList;
 
   return (
     <div className="flex h-screen bg-[#F4F6F0] text-[#2C3E2E] font-sans antialiased overflow-hidden dir-rtl">
+      {/* القائمة الجانبية للشخصية */}
       {isMenuOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -233,6 +268,7 @@ export default function ChatApp({ user }: { user: User }) {
         </div>
       )}
 
+      {/* قائمة المحادثات والبحث */}
       <div
         className={
           (selectedUser ? "hidden md:flex" : "flex") +
@@ -263,9 +299,9 @@ export default function ChatApp({ user }: { user: User }) {
           <div className="flex-1 relative">
             <input
               type="text"
-              placeholder="بحث..."
+              placeholder="بحث بـ username..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => handleSearchUsers(e.target.value)}
               className="w-full pl-4 pr-9 py-2 bg-[#EAEFE2] text-[#2C3E2E] placeholder-[#7E9680] text-sm rounded-full focus:outline-none focus:ring-2 focus:ring-[#6B8E62] transition"
             />
             <svg
@@ -285,13 +321,16 @@ export default function ChatApp({ user }: { user: User }) {
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-[#F0F4E8]">
-          {filteredUsers.length === 0 ? (
+          {isSearching ? (
+            <p className="p-6 text-center text-sm text-[#7E9680]">جاري البحث...</p>
+          ) : displayedUsers.length === 0 ? (
             <p className="p-6 text-center text-sm text-[#7E9680]">
               لا يوجد مستخدمون مطابقون
             </p>
           ) : (
-            filteredUsers.map((u) => {
+            displayedUsers.map((u) => {
               const isSelected = selectedUser?.id === u.id;
+              const displayName = u.username || u.email;
               return (
                 <div
                   key={u.id}
@@ -311,7 +350,7 @@ export default function ChatApp({ user }: { user: User }) {
                         : "bg-[#D8E2CD] text-[#4A634C]")
                     }
                   >
-                    {u.email[0].toUpperCase()}
+                    {displayName?.[0]?.toUpperCase() || "U"}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p
@@ -320,7 +359,7 @@ export default function ChatApp({ user }: { user: User }) {
                         (isSelected ? "text-white" : "text-[#2C3E2E]")
                       }
                     >
-                      {u.email}
+                      {displayName}
                     </p>
                     <p
                       className={
@@ -338,6 +377,7 @@ export default function ChatApp({ user }: { user: User }) {
         </div>
       </div>
 
+      {/* نافذة المحادثة */}
       <div
         className={
           (!selectedUser ? "hidden md:flex" : "flex") +
@@ -367,11 +407,11 @@ export default function ChatApp({ user }: { user: User }) {
                   </svg>
                 </button>
                 <div className="w-10 h-10 rounded-full bg-[#6B8E62] text-white flex items-center justify-center font-bold text-sm shadow">
-                  {selectedUser.email[0].toUpperCase()}
+                  {(selectedUser.username || selectedUser.email)?.[0]?.toUpperCase()}
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-[#2C3E2E]">
-                    {selectedUser.email}
+                    {selectedUser.username || selectedUser.email}
                   </h3>
                   <span className="text-xs text-[#6B8E62]">متصل</span>
                 </div>
