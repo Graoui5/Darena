@@ -299,7 +299,7 @@ export default function ChatApp({ user }: { user: User }) {
           <div className="flex-1 relative">
             <input
               type="text"
-              placeholder="بحث بـ username..."
+              placeholder="search a username..."
               value={searchQuery}
               onChange={(e) => handleSearchUsers(e.target.value)}
               className="w-full pl-4 pr-9 py-2 bg-[#EAEFE2] text-[#2C3E2E] placeholder-[#7E9680] text-sm rounded-full focus:outline-none focus:ring-2 focus:ring-[#6B8E62] transition"
