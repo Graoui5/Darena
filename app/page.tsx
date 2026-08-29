@@ -1,27 +1,24 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { createClient } from "@supabase/supabase-js";
-import ChatApp from "./components/ChatApp";
+import { useEffect, useState } from "react";
+import { supabase } from "./lib/supabaseClient";
 import Auth from "./components/Auth";
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+import ChatApp from "./components/ChatApp";
 
 export default function Home() {
-  const [user, setUser] = useState<any>(null);
+  const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
+      setSession(session);
       setLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      setLoading(false);
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
     });
 
     return () => subscription.unsubscribe();
@@ -29,15 +26,15 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#0f0c1b] text-white">
-        <p className="text-sm text-gray-400">جاري التحميل...</p>
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F6F0] text-[#2C3E2E] font-medium">
+        جاري التحميل...
       </div>
     );
   }
 
-  if (!user) {
-    return <Auth onLogin={(u) => setUser(u)} />;
+  if (!session) {
+    return <Auth />;
   }
 
-  return <ChatApp user={user} />;
+return <ChatApp user={session?.user} />;
 }
