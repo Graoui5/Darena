@@ -1,20 +1,8 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { createClient } from "@supabase/supabase-js";
-import {
-  Send,
-  LogOut,
-  Image as ImageIcon,
-  Mic,
-  Square,
-  User as UserIcon,
-  ArrowRight,
-} from "lucide-react";
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+import { supabase } from "../lib/supabaseClient";
+import { User } from "@supabase/supabase-js";
 
 interface UserProfile {
   id: string;
@@ -25,47 +13,81 @@ interface Message {
   id: string;
   sender_id: string;
   receiver_id: string;
-  sender_email: string;
+  sender_email?: string;
   content: string;
   created_at: string;
   media_url?: string;
   media_type?: string;
 }
 
-export default function ChatApp({ user }: { user?: any }) {
+export default function ChatApp({ user }: { user: User }) {
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [isUploading, setIsUploading] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const fetchUsers = async () => {
+    const { data: profilesData } = await supabase
+      .from("profiles")
+      .select("id, email");
+
+    if (profilesData) {
+      const filtered = profilesData
+        .filter((p: UserProfile) => p.id !== user?.id)
+        .map((p: UserProfile) => ({
+          id: p.id,
+          email: p.email || "User",
+        }));
+      setUsersList(filtered);
+    }
+  };
 
   useEffect(() => {
     fetchUsers();
   }, [user]);
 
+  const fetchMessages = async () => {
+    if (!selectedUser || !user) return;
+    const { data } = await supabase
+      .from("messages")
+      .select("*")
+      .or(
+        "and(sender_id.eq." +
+          user.id +
+          ",receiver_id.eq." +
+          selectedUser.id +
+          "),and(sender_id.eq." +
+          selectedUser.id +
+          ",receiver_id.eq." +
+          user.id +
+          ")"
+      )
+      .order("created_at", { ascending: true });
+
+    if (data) setMessages(data);
+  };
+
   useEffect(() => {
     if (!selectedUser || !user) return;
-
     fetchMessages();
 
     const channel = supabase
       .channel("chat-room")
       .on(
         "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-        },
-        (payload) => {
-          const newMsg = payload.new as Message;
+        { event: "INSERT", schema: "public", table: "messages" },
+        (payload: { new: Message }) => {
+          const newMsg = payload.new;
           if (
-            (newMsg.sender_id === user.id && newMsg.receiver_id === selectedUser.id) ||
-            (newMsg.sender_id === selectedUser.id && newMsg.receiver_id === user.id)
+            (newMsg.sender_id === user.id &&
+              newMsg.receiver_id === selectedUser.id) ||
+            (newMsg.sender_id === selectedUser.id &&
+              newMsg.receiver_id === user.id)
           ) {
             setMessages((prev) => [...prev, newMsg]);
           }
@@ -82,32 +104,6 @@ export default function ChatApp({ user }: { user?: any }) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const fetchUsers = async () => {
-    const { data } = await supabase.from("messages").select("sender_id, receiver_id, sender_email");
-    if (data) {
-      const map = new Map<string, string>();
-      data.forEach((m) => {
-        if (m.sender_id !== user?.id) map.set(m.sender_id, m.sender_email);
-        if (m.receiver_id !== user?.id) map.set(m.receiver_id, "مستخدم");
-      });
-      const list: UserProfile[] = Array.from(map.entries()).map(([id, email]) => ({ id, email }));
-      setUsersList(list);
-    }
-  };
-
-  const fetchMessages = async () => {
-    if (!selectedUser || !user) return;
-    const { data } = await supabase
-      .from("messages")
-      .select("*")
-      .or(
-        `and(sender_id.eq.${user.id},receiver_id.eq.${selectedUser.id}),and(sender_id.eq.${selectedUser.id},receiver_id.eq.${user.id})`
-      )
-      .order("created_at", { ascending: true });
-
-    if (data) setMessages(data);
-  };
-
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!newMessage.trim() || !selectedUser) return;
@@ -115,7 +111,7 @@ export default function ChatApp({ user }: { user?: any }) {
     const text = newMessage;
     setNewMessage("");
 
-    const { error } = await supabase.from("messages").insert([
+    await supabase.from("messages").insert([
       {
         content: text,
         sender_id: user?.id,
@@ -124,11 +120,6 @@ export default function ChatApp({ user }: { user?: any }) {
         media_type: "text",
       },
     ]);
-
-    if (error) {
-      console.error("خطأ الإرسال:", error);
-      alert("حدث خطأ أثناء إرسال الرسالة");
-    }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -138,8 +129,8 @@ export default function ChatApp({ user }: { user?: any }) {
     try {
       setIsUploading(true);
       const fileExt = file.name.split(".").pop();
-      const fileName = `${Date.now()}.${fileExt}`;
-      const filePath = `images/${fileName}`;
+      const fileName = Date.now() + "." + fileExt;
+      const filePath = "images/" + fileName;
 
       const { error: uploadError } = await supabase.storage
         .from("chat-attachments")
@@ -162,259 +153,352 @@ export default function ChatApp({ user }: { user?: any }) {
         },
       ]);
     } catch (error) {
-      console.error("خطأ في رفع الصورة:", error);
-      alert("تعذر رفع الصورة.");
+      console.error(error);
     } finally {
       setIsUploading(false);
     }
   };
 
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) audioChunksRef.current.push(event.data);
-      };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/mp3" });
-        await uploadAudio(audioBlob);
-      };
-
-      mediaRecorder.start();
-      setIsRecording(true);
-    } catch (err) {
-      alert("يرجى السماح بالوصول للمايكروفون للتسجيل.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-    }
-  };
-
-  const uploadAudio = async (audioBlob: Blob) => {
-    if (!selectedUser) return;
-    try {
-      setIsUploading(true);
-      const fileName = `audio_${Date.now()}.mp3`;
-      const filePath = `audios/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from("chat-attachments")
-        .upload(filePath, audioBlob, {
-          contentType: "audio/mp3",
-          cacheControl: "3600",
-          upsert: false,
-        });
-
-      if (uploadError) throw uploadError;
-
-      const { data: publicUrlData } = supabase.storage
-        .from("chat-attachments")
-        .getPublicUrl(filePath);
-
-      await supabase.from("messages").insert([
-        {
-          content: "رسالة صوتية",
-          sender_id: user?.id,
-          receiver_id: selectedUser.id,
-          sender_email: user?.email,
-          media_url: publicUrlData.publicUrl,
-          media_type: "audio",
-        },
-      ]);
-    } catch (error) {
-      console.error("خطأ في رفع التسجيل:", error);
-      alert("تعذر إرسال التسجيل الصوتي.");
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const handleSignOut = async () => {
+  const handleLogout = async () => {
     await supabase.auth.signOut();
   };
 
+  const filteredUsers = usersList.filter((u) =>
+    u.email.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
-    <div className="flex h-screen bg-[#0f0c1b] text-white overflow-hidden">
-      {/* القائمة الجانبية (تختفي في الهاتف إذا اختيرت محادثة) */}
-      <div
-        className={`${
-          selectedUser ? "hidden md:flex" : "flex"
-        } w-full md:w-1/4 bg-[#140f26] border-r border-[#2d224d] flex-col justify-between p-4 h-full`}
-      >
-        <div>
-          <div className="flex items-center justify-between mb-6">
-            <h1 className="text-xl font-bold text-[#a855f7]">Darena Chat</h1>
-            <span className="text-xs bg-[#2d224d] px-2 py-1 rounded text-gray-300">
-              {user?.email?.split("@")[0]}
-            </span>
-          </div>
+    <div className="flex h-screen bg-[#F4F6F0] text-[#2C3E2E] font-sans antialiased overflow-hidden dir-rtl">
+      {isMenuOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity"
+            onClick={() => setIsMenuOpen(false)}
+          />
+          <div className="relative w-80 max-w-[80vw] bg-[#FAFBF7] h-full shadow-2xl flex flex-col z-10 p-6 border-l border-[#E2E8D8]">
+            <div className="pb-6 border-b border-[#E2E8D8] mb-4">
+              <div className="w-16 h-16 rounded-full bg-[#6B8E62] text-white text-2xl font-bold flex items-center justify-center mb-3 shadow-md">
+                {user?.email?.[0].toUpperCase()}
+              </div>
+              <p className="font-bold text-lg text-[#2C3E2E] truncate">
+                {user?.email}
+              </p>
+              <span className="text-xs text-[#6B8E62] font-semibold">
+                نشط الآن
+              </span>
+            </div>
 
-          <h2 className="text-xs font-semibold text-gray-400 mb-3">المحادثات المتاحة:</h2>
-
-          <div className="space-y-2">
-            {usersList.map((u) => (
+            <div className="flex-1 space-y-2">
               <button
-                key={u.id}
-                onClick={() => setSelectedUser(u)}
-                className={`w-full flex items-center space-x-3 space-x-reverse p-3 rounded-xl transition cursor-pointer ${
-                  selectedUser?.id === u.id
-                    ? "bg-[#a855f7] text-white"
-                    : "bg-[#1d1636] hover:bg-[#281e4a] text-gray-300"
-                }`}
+                onClick={() => setIsMenuOpen(false)}
+                className="w-full flex items-center gap-4 px-4 py-3 rounded-xl hover:bg-[#EAEFE2] transition text-[#2C3E2E] text-sm font-medium"
               >
-                <div className="w-9 h-9 rounded-full bg-[#2d224d] flex items-center justify-center shrink-0">
-                  <UserIcon size={18} />
-                </div>
-                <div className="text-right overflow-hidden">
-                  <p className="font-medium text-sm truncate">{u.email.split("@")[0]}</p>
-                  <p className="text-[10px] opacity-70">انقر لبدء المحادثة</p>
-                </div>
+                <svg
+                  className="w-5 h-5 text-[#6B8E62]"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                  />
+                </svg>
+                الملف الشخصي
               </button>
-            ))}
+            </div>
+
+            <button
+              onClick={handleLogout}
+              className="w-full flex items-center gap-4 px-4 py-3 rounded-xl hover:bg-red-50 text-red-600 transition text-sm font-medium mt-auto border-t border-[#E2E8D8] pt-4"
+            >
+              <svg
+                className="w-5 h-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                />
+              </svg>
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div
+        className={
+          (selectedUser ? "hidden md:flex" : "flex") +
+          " w-full md:w-80 lg:w-96 flex-col bg-[#FAFBF7] border-l border-[#E2E8D8] h-full"
+        }
+      >
+        <div className="p-4 border-b border-[#E2E8D8] flex items-center gap-3 bg-[#FAFBF7]">
+          <button
+            onClick={() => setIsMenuOpen(true)}
+            className="p-2 rounded-xl hover:bg-[#EAEFE2] text-[#4A634C] transition"
+            title="القائمة"
+          >
+            <svg
+              className="w-6 h-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M4 6h16M4 12h16M4 18h16"
+              />
+            </svg>
+          </button>
+
+          <div className="flex-1 relative">
+            <input
+              type="text"
+              placeholder="بحث..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-4 pr-9 py-2 bg-[#EAEFE2] text-[#2C3E2E] placeholder-[#7E9680] text-sm rounded-full focus:outline-none focus:ring-2 focus:ring-[#6B8E62] transition"
+            />
+            <svg
+              className="w-4 h-4 text-[#7E9680] absolute right-3 top-1/2 -translate-y-1/2"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+              />
+            </svg>
           </div>
         </div>
 
-        <button
-          onClick={handleSignOut}
-          className="flex items-center justify-center space-x-2 space-x-reverse w-full p-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition text-sm font-medium mt-4"
-        >
-          <LogOut size={16} />
-          <span>تسجيل الخروج</span>
-        </button>
+        <div className="flex-1 overflow-y-auto divide-y divide-[#F0F4E8]">
+          {filteredUsers.length === 0 ? (
+            <p className="p-6 text-center text-sm text-[#7E9680]">
+              لا يوجد مستخدمون مطابقون
+            </p>
+          ) : (
+            filteredUsers.map((u) => {
+              const isSelected = selectedUser?.id === u.id;
+              return (
+                <div
+                  key={u.id}
+                  onClick={() => setSelectedUser(u)}
+                  className={
+                    "flex items-center gap-3 p-4 cursor-pointer transition " +
+                    (isSelected
+                      ? "bg-[#6B8E62] text-white"
+                      : "hover:bg-[#EAEFE2] text-[#2C3E2E]")
+                  }
+                >
+                  <div
+                    className={
+                      "w-12 h-12 rounded-full flex items-center justify-center font-bold text-base shadow-sm " +
+                      (isSelected
+                        ? "bg-white text-[#6B8E62]"
+                        : "bg-[#D8E2CD] text-[#4A634C]")
+                    }
+                  >
+                    {u.email[0].toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p
+                      className={
+                        "font-semibold text-sm truncate " +
+                        (isSelected ? "text-white" : "text-[#2C3E2E]")
+                      }
+                    >
+                      {u.email}
+                    </p>
+                    <p
+                      className={
+                        "text-xs truncate mt-0.5 " +
+                        (isSelected ? "text-[#E2E8D8]" : "text-[#7E9680]")
+                      }
+                    >
+                      انقر لبدء المحادثة
+                    </p>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
-      {/* منطقة المحادثة (تأخذ الشاشة كاملة في الهاتف عند اختيار محادثة) */}
       <div
-        className={`${
-          !selectedUser ? "hidden md:flex" : "flex"
-        } w-full md:w-3/4 flex-col h-full bg-[#0b0814]`}
+        className={
+          (!selectedUser ? "hidden md:flex" : "flex") +
+          " flex-1 flex-col h-full bg-[#E8EDE0]"
+        }
       >
         {selectedUser ? (
           <>
-            {/* الهيدر مع زر العودة للهاتف */}
-            <div className="p-4 bg-[#140f26] border-b border-[#2d224d] flex items-center space-x-3 space-x-reverse">
-              <button
-                onClick={() => setSelectedUser(null)}
-                className="md:hidden p-1.5 hover:bg-[#2d224d] rounded-lg transition text-gray-300"
-              >
-                <ArrowRight size={20} />
-              </button>
-              <div className="w-8 h-8 rounded-full bg-[#a855f7] flex items-center justify-center text-sm font-bold shrink-0">
-                {selectedUser.email[0].toUpperCase()}
-              </div>
-              <div className="overflow-hidden">
-                <h3 className="font-semibold text-sm truncate">{selectedUser.email.split("@")[0]}</h3>
-                <span className="text-[10px] text-green-400">متصل ●</span>
+            <div className="h-16 border-b border-[#D4DCC8] bg-[#FAFBF7] px-6 flex items-center justify-between shadow-sm">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSelectedUser(null)}
+                  className="md:hidden p-2 rounded-lg text-[#6B8E62] hover:bg-[#EAEFE2]"
+                >
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M9 5l7 7-7 7"
+                    />
+                  </svg>
+                </button>
+                <div className="w-10 h-10 rounded-full bg-[#6B8E62] text-white flex items-center justify-center font-bold text-sm shadow">
+                  {selectedUser.email[0].toUpperCase()}
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-[#2C3E2E]">
+                    {selectedUser.email}
+                  </h3>
+                  <span className="text-xs text-[#6B8E62]">متصل</span>
+                </div>
               </div>
             </div>
 
-            {/* عرض الرسائل */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-[#E8EDE0]">
               {messages.map((msg) => {
-                const isMe = msg.sender_id === user?.id;
+                const isMe = msg.sender_id === user.id;
                 return (
                   <div
                     key={msg.id}
-                    className={`flex ${isMe ? "justify-end" : "justify-start"}`}
+                    className={
+                      "flex " + (isMe ? "justify-end" : "justify-start")
+                    }
                   >
                     <div
-                      className={`max-w-[85%] sm:max-w-[70%] p-3 rounded-2xl text-sm ${
-                        isMe
-                          ? "bg-[#a855f7] text-white rounded-br-none"
-                          : "bg-[#1d1636] text-gray-200 rounded-bl-none"
-                      }`}
+                      className={
+                        "max-w-[85%] md:max-w-[65%] px-4 py-2.5 rounded-2xl shadow-sm text-sm relative " +
+                        (isMe
+                          ? "bg-[#6B8E62] text-white rounded-br-none"
+                          : "bg-white text-[#2C3E2E] rounded-bl-none border border-[#D8E2CD]")
+                      }
                     >
-                      {/* عرض الصور */}
-                      {msg.media_type === "image" && (
+                      {msg.media_type === "image" && msg.media_url ? (
                         <img
                           src={msg.media_url}
-                          alt="مرفق صورة"
-                          className="rounded-lg max-h-60 w-full object-cover mb-1 cursor-pointer hover:opacity-90"
-                          onClick={() => window.open(msg.media_url, "_blank")}
+                          alt="مرفق"
+                          className="max-w-full rounded-lg mb-1 max-h-60 object-cover"
                         />
+                      ) : (
+                        <p className="leading-relaxed break-words">
+                          {msg.content}
+                        </p>
                       )}
-
-                      {/* عرض التسجيلات الصوتية */}
-                      {msg.media_type === "audio" && (
-                        <div className="w-full min-w-[180px] sm:min-w-[240px] py-1">
-                          <audio controls controlsList="nodownload" className="w-full h-10 rounded-lg">
-                            <source src={msg.media_url} type="audio/mp3" />
-                            <source src={msg.media_url} type="audio/webm" />
-                            <source src={msg.media_url} type="audio/ogg" />
-                            متصفحك لا يدعم تشغيل المقاطع الصوتية.
-                          </audio>
-                        </div>
-                      )}
-
-                      {/* عرض النصوص العادية */}
-                      {(!msg.media_type || msg.media_type === "text") && msg.content}
+                      <span
+                        className={
+                          "text-[10px] block text-left mt-1 " +
+                          (isMe ? "text-[#E2E8D8]" : "text-[#8E9F90]")
+                        }
+                      >
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
                     </div>
                   </div>
                 );
               })}
-
-              {isUploading && (
-                <div className="flex justify-center my-2">
-                  <span className="text-xs text-[#a855f7] animate-pulse">جاري رفع الملف...</span>
-                </div>
-              )}
               <div ref={messagesEndRef} />
             </div>
 
-            {/* صندوق الإرسال */}
-            <form onSubmit={handleSendMessage} className="p-3 bg-[#18132a] border-t border-[#2d224d] flex items-center space-x-2 space-x-reverse">
-              <label className="p-2 hover:bg-[#281e4a] rounded-xl text-gray-400 hover:text-white transition cursor-pointer">
-                <ImageIcon size={20} />
+            <form
+              onSubmit={handleSendMessage}
+              className="p-3 md:p-4 bg-[#FAFBF7] border-t border-[#D4DCC8] flex items-center gap-2"
+            >
+              <label className="p-2.5 rounded-full text-[#6B8E62] hover:bg-[#EAEFE2] cursor-pointer transition">
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleImageUpload}
-                  className="hidden"
                   disabled={isUploading}
+                  className="hidden"
                 />
+                <svg
+                  className="w-6 h-6"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"
+                  />
+                </svg>
               </label>
-
-              <button
-                type="button"
-                onClick={isRecording ? stopRecording : startRecording}
-                className={`p-2 rounded-xl transition cursor-pointer ${
-                  isRecording
-                    ? "bg-red-500 text-white animate-pulse"
-                    : "hover:bg-[#281e4a] text-gray-400 hover:text-white"
-                }`}
-              >
-                {isRecording ? <Square size={20} /> : <Mic size={20} />}
-              </button>
 
               <input
                 type="text"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
-                placeholder={`ارسل رسالة...`}
-                className="flex-1 bg-[#0b0814] text-white text-sm px-3 sm:px-4 py-2.5 rounded-xl outline-none border border-[#2d224d] focus:border-[#a855f7] transition min-w-0"
+                placeholder="اكتب رسالة..."
+                className="flex-1 py-2.5 px-4 bg-[#EAEFE2] text-[#2C3E2E] placeholder-[#7E9680] text-sm rounded-full focus:outline-none focus:ring-2 focus:ring-[#6B8E62] transition"
               />
 
               <button
                 type="submit"
-                className="bg-[#a855f7] hover:bg-[#9333ea] p-2.5 rounded-xl text-white transition flex items-center justify-center cursor-pointer shrink-0"
-                disabled={isUploading}
+                disabled={!newMessage.trim()}
+                className="p-2.5 rounded-full bg-[#6B8E62] text-white hover:bg-[#587750] disabled:opacity-40 transition shadow-sm"
               >
-                <Send size={18} />
+                <svg
+                  className="w-5 h-5 rotate-180"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"
+                  />
+                </svg>
               </button>
             </form>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">
-            اختر محادثة لبدء الدردشة
+          <div className="flex-1 flex flex-col items-center justify-center text-[#7E9680]">
+            <div className="w-20 h-20 rounded-full bg-[#D8E2CD] flex items-center justify-center mb-4 text-[#6B8E62]">
+              <svg
+                className="w-10 h-10"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.5"
+                  d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                />
+              </svg>
+            </div>
+            <p className="text-sm font-medium">اختر محادثة لبدء الدردشة</p>
           </div>
         )}
       </div>
